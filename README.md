@@ -1,0 +1,99 @@
+# 从零训练 1B 语言模型
+
+从零（随机初始化）训练一个约 1B 参数的 decoder-only Transformer。
+面向 AMD Radeon PRO W7900D 48G / ROCm 环境，但代码跨平台，Linux / Windows 均可。
+
+## 一键启动
+
+只需要 Python 3.9+，不用配置任何脚本：
+
+```bash
+python setup_cloud.py            # 装依赖 -> 转语料 -> 训 tokenizer -> 训练 -> 生成验货
+python setup_cloud.py --check    # 只检查环境（GPU / 依赖 / 语料）
+python setup_cloud.py --resume   # 从最新 checkpoint 断点续训
+python setup_cloud.py --no-train # 只准备环境和数据，不训练
+```
+
+脚本是纯 Python，Linux / Windows 通吃。`torch.cuda` 在 ROCm 上就是 AMD 显卡，无需改代码。
+
+## 语料
+
+`data/raw/` 下放语料，支持两种格式：
+
+- `.txt` — 纯文本，直接使用
+- `.jsonl` — 每行一个 JSON，取 `text` / `content` 字段；一键脚本会自动转成 `.txt`
+
+仓库已附带一批公开中文语料（古登堡中文书籍 + SkyPile 新闻）。想提高质量就往 `data/raw/` 继续加文本，然后删掉 `data/train.bin` 重新跑 `prep_data.py`。
+
+数据越多越好。当前这批只够跑通流程，要出像样的模型需要几十亿 token。
+
+## 分步执行（可选）
+
+```bash
+pip install -r requirements.txt
+python prep_data.py      # 训练 BPE tokenizer + 编码成 data/train.bin
+python train.py          # 训练，每 500 步存 checkpoint
+python train.py --resume # 续训
+python sample.py         # 用最新 checkpoint 生成文本验货
+```
+
+## 模型架构
+
+| 项 | 值 |
+|---|---|
+| 参数量 | 约 1.01B |
+| d_model | 1792 |
+| 层数 | 28 |
+| 注意力 | 16 Q 头 / 4 KV 头（GQA） |
+| FFN | 4864，SwiGLU |
+| 位置编码 | RoPE |
+| 归一化 | RMSNorm（pre-norm） |
+| 词表 | 32000，BPE，输入输出嵌入绑定 |
+| 上下文 | 1024 |
+
+配置都在 `config.py`，可直接改。
+
+## 权重回传（训练时自动送到本地电脑）
+
+云端训练时权重会自动回传到本仓库的 `weights` 分支，你在自己电脑上拉下来即可。
+
+**云端设置一次**（启动训练前）：
+
+```bash
+export GH_TOKEN=你的GitHubToken   # 需要 repo 写权限
+python setup_cloud.py
+```
+
+不设 token 也能训练，只是不回传——训练本身完全不受影响。
+
+**本地拉取**：
+
+```bash
+python pull_weights.py --status  # 只看训练进度（step / loss / 速度）
+python pull_weights.py           # 拉最新权重，拼成 weights_step_N.pt
+```
+
+回传机制：
+
+- 状态（几 KB）每 10 步推一次，随时能看到进度
+- 权重（约 2GB，切 80MB 片绕开 GitHub 单文件限制）每 500 步推一次；把 `config.py` 的 `SYNC_EVERY=1` 可改成每 10 步推一次
+- 全程后台线程，**推送失败只记 `sync.log`，训练一步不停**
+- 网络慢时自动合并任务，只推最新权重，不会堆积落后版本
+
+## 速度优化
+
+相比初版做了这些提速（48G 显存下）：
+
+- 语料常驻显存，去掉每步 CPU→GPU 拷贝
+- fused AdamW
+- 去掉梯度累积（batch 32 单次前向，吞吐等价但少一半 kernel launch）
+- `torch.compile`（可选，报错自动跳过）
+- TF32 / bf16 低精度规约
+
+## 重要提示
+
+- **持久化**：AMD 云实例 24 小时销毁，临时区数据会删。把所有东西放 `/workspace`，代码、数据、checkpoint 都在那里。
+- **续训**：`train.py --resume` 从最新 `checkpoints/step_*.pt` 接着训。积分每天可兑换，用它续训。
+- **bf16 报错**：把 `config.py` 里 `BF16 = False`。
+- **显存不够**：把 `config.py` 里 `GRAD_CHECKPOINT = True`（拿速度换显存）。
+- **GitHub 仓库大小限制**：语料别塞太多，单文件上限 100MB。大规模语料建议在云机上直接下载到 `data/raw/`。

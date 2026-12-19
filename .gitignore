@@ -1,0 +1,10 @@
+data/raw/
+data/train.bin
+checkpoints/
+logs/
+downloaded_weights/
+.sync_repo/
+sync_status.json
+sync.log
+*.pyc
+__pycache__/
