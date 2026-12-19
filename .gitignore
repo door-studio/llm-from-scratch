@@ -8,3 +8,4 @@ sync_status.json
 sync.log
 *.pyc
 __pycache__/
+.workbuddy-ai/
