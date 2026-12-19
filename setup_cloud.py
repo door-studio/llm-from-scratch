@@ -118,28 +118,45 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--no-train", action="store_true")
+    ap.add_argument("--stage", choices=["all", "pretrain", "sft", "align"], default="all",
+                    help="all=三阶段全跑；也可单独跑某阶段")
+    ap.add_argument("--fetch", action="store_true", help="从 HuggingFace 下载语料")
     args = ap.parse_args()
 
     check()
     if args.check:
         return
     install()
-    prepare()
-    if args.no_train:
-        print("数据已就绪，跳过训练")
-        return
 
-    cmd = [sys.executable, "train.py"]
-    if args.resume:
-        cmd.append("--resume")
-    run(cmd)
+    if args.fetch:
+        run([sys.executable, "fetch_data.py"])
 
-    # 训练完自动验货
-    if (ROOT / "checkpoints").glob("step_*.pt"):
-        try:
-            run([sys.executable, "sample.py"])
-        except subprocess.CalledProcessError:
-            print("生成验货失败，不影响训练结果")
+    if args.stage in ("all", "pretrain"):
+        prepare()
+        if args.no_train:
+            print("数据已就绪，跳过训练")
+            return
+        cmd = [sys.executable, "train.py"]
+        if args.resume:
+            cmd.append("--resume")
+        run(cmd)
+
+    # 阶段2：SFT —— 让模型学会对话，而不是只会续写
+    if args.stage in ("all", "sft"):
+        sft_data = ROOT / "data" / "sft_data.jsonl"
+        if not sft_data.exists():
+            run([sys.executable, "prep_sft.py"])
+        run([sys.executable, "sft.py"])
+
+    # 阶段3：对齐（拒绝采样微调）
+    if args.stage in ("all", "align"):
+        run([sys.executable, "align.py"])
+
+    # 验货
+    try:
+        run([sys.executable, "sample.py"])
+    except subprocess.CalledProcessError:
+        print("生成验货失败，不影响训练结果")
 
 
 if __name__ == "__main__":

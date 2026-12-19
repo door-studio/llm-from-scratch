@@ -3,29 +3,42 @@
 从零（随机初始化）训练一个约 1B 参数的 decoder-only Transformer。
 面向 AMD Radeon PRO W7900D 48G / ROCm 环境，但代码跨平台，Linux / Windows 均可。
 
+## 三阶段训练（关键）
+
+**只做预训练 = 模型只会续写新闻，不会对话。** 必须三阶段齐全：
+
+| 阶段 | 脚本 | 数据 | 作用 |
+|---|---|---|---|
+| 1. 预训练 | `train.py` | 文档语料（新闻/书籍） | 学语言规律 |
+| 2. SFT | `sft.py` | 中文对话（Belle 4万条） | 学会「提问→回答」 |
+| 3. 对齐 | `align.py` | 模型自己生成的优质回答 | 挑好答案再训，减少胡说 |
+
+SFT 的关键：只在**助手回答**上算 loss，prompt 部分 mask 掉——否则模型学不会按指令说话。
+对齐用的是拒绝采样微调（RFT），不是 DPO/PPO——1B 小模型上那俩容易训崩。
+
 ## 一键启动
 
-只需要 Python 3.9+，不用配置任何脚本：
-
 ```bash
-python setup_cloud.py            # 装依赖 -> 转语料 -> 训 tokenizer -> 训练 -> 生成验货
-python setup_cloud.py --check    # 只检查环境（GPU / 依赖 / 语料）
-python setup_cloud.py --resume   # 从最新 checkpoint 断点续训
-python setup_cloud.py --no-train # 只准备环境和数据，不训练
+python setup_cloud.py --fetch    # 下载语料（预训练 + 对话）
+python setup_cloud.py            # 三阶段全跑：预训练 -> SFT -> 对齐 -> 验货
+python setup_cloud.py --stage sft   # 只跑 SFT（已有预训练权重时）
+python setup_cloud.py --stage align # 只跑对齐
+python setup_cloud.py --check    # 只检查环境
 ```
 
-脚本是纯 Python，Linux / Windows 通吃。`torch.cuda` 在 ROCm 上就是 AMD 显卡，无需改代码。
+脚本纯 Python，Linux / Windows 通吃。`torch.cuda` 在 ROCm 上就是 AMD 显卡。
 
 ## 语料
 
-`data/raw/` 下放语料，支持两种格式：
+**仓库不保证自带语料**（GitHub 单文件 100MB 限制）。用 `--fetch` 从 HuggingFace 下载：
 
-- `.txt` — 纯文本，直接使用
-- `.jsonl` — 每行一个 JSON，取 `text` / `content` 字段；一键脚本会自动转成 `.txt`
+- 预训练：SkyPile 中文新闻（`fetch_data.py` 取前 60MB）
+- 对话：Belle 1M 中文指令（`fetch_data.py` 取前 20MB，约 4 万条）
 
-仓库已附带一批公开中文语料（古登堡中文书籍 + SkyPile 新闻）。想提高质量就往 `data/raw/` 继续加文本，然后删掉 `data/train.bin` 重新跑 `prep_data.py`。
+也可以自己往 `data/raw/` 放 `.txt`（纯文本）或 `.jsonl`（含 `text`/`content` 字段）。
+改语料后删掉 `data/train.bin` 重新 prep。
 
-数据越多越好。当前这批只够跑通流程，要出像样的模型需要几十亿 token。
+数据越多越好。当前这批够跑通三阶段全流程，要出像样的模型得加量。
 
 ## 分步执行（可选）
 
@@ -49,7 +62,7 @@ python sample.py         # 用最新 checkpoint 生成文本验货
 | 位置编码 | RoPE |
 | 归一化 | RMSNorm（pre-norm） |
 | 词表 | 32000，BPE，输入输出嵌入绑定 |
-| 上下文 | 1024 |
+| 上下文 | 512 |
 
 配置都在 `config.py`，可直接改。
 
