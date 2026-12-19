@@ -21,10 +21,11 @@ from model import GPT
 
 p = argparse.ArgumentParser()
 p.add_argument("--data", default="data/sft_data.jsonl")
-p.add_argument("--samples", type=int, default=4)
-p.add_argument("--max-prompts", type=int, default=3000)
+p.add_argument("--samples", type=int, default=2 if CPU_MODE else 4)
+p.add_argument("--max-prompts", type=int, default=200 if CPU_MODE else 3000)
+p.add_argument("--max-new", type=int, default=80 if CPU_MODE else 160)
 p.add_argument("--lr", type=float, default=1e-5)
-p.add_argument("--steps", type=int, default=400)
+p.add_argument("--steps", type=int, default=150 if CPU_MODE else 400)
 p.add_argument("--no-sync", action="store_true")
 args = p.parse_args()
 
@@ -66,7 +67,8 @@ print(f"加载 SFT 权重: {cps[-1]}", flush=True)
 
 
 @torch.no_grad()
-def generate(q, max_new=160):
+def generate(q, max_new=None):
+    max_new = max_new or args.max_new
     ids = tok.encode(q).ids[: MAX_SEQ_LEN // 2]
     x = torch.tensor([[BOS] + ids], dtype=torch.long, device=device)
     out = model.generate(x, max_new_tokens=max_new, temperature=0.9, top_k=50)

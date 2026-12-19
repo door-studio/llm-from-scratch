@@ -3,6 +3,15 @@
 从零（随机初始化）训练一个约 1B 参数的 decoder-only Transformer。
 面向 AMD Radeon PRO W7900D 48G / ROCm 环境，但代码跨平台，Linux / Windows 均可。
 
+## CPU / 核显模式（无 GPU 时自动启用）
+
+代码**自动检测 GPU**：有 AMD/NVIDIA 卡 → 1B 模型；只有 CPU/核显 → 自动切 **0.04B 小模型**（8 层、上下文 256）。
+
+- 本机 i5 跑 0.04B：预训练约几小时，SFT 几十分钟，对齐阶段已自动降载
+- 小模型是"能对话、很笨"的水平——用来跑通三阶段流程、看清每一步在干什么
+- 强制切换：`CPU_MODE=1 python setup_cloud.py`（强制小）/ `CPU_MODE=0`（强制大）
+- 词表固定 32000（tokenizer 已按此训练），所以 embedding 占一半参数，这是下限
+
 ## 三阶段训练（关键）
 
 **只做预训练 = 模型只会续写新闻，不会对话。** 必须三阶段齐全：

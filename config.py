@@ -1,44 +1,80 @@
-"""1B 模型从零训练配置 —— AMD Radeon PRO W7900D 48G / ROCm"""
+"""配置：自动检测 GPU，有卡用 1B，纯 CPU/核显自动切小模型。
 
-# 模型架构（约 1.01B 参数）
-VOCAB_SIZE = 32000
-D_MODEL = 1792
-N_LAYERS = 28
-N_HEADS = 16             # 必须能被 N_KV_HEADS 整除
-N_KV_HEADS = 4           # GQA：KV 头数，显存和速度都省（16/4=4）
-FFN_SIZE = 4864          # SwiGLU 中间维度
-MAX_SEQ_LEN = 512         # attention 是 O(T^2)，砍一半快 4 倍；token/step 用 batch 补回
-ROPE_THETA = 10000.0
-TIE_EMBEDDINGS = True
+强制切换：CPU_MODE=1 python setup_cloud.py（强制小模型）
+          CPU_MODE=0 python setup_cloud.py（强制大模型，即使没卡）
+"""
+import os
 
-# 训练超参
-BATCH_SIZE = 64          # 64*512 = 32768 token/步，token 数不变但 attention 快 4 倍
-GRAD_ACCUM = 1           # 之前是 16*2，现在等价但少一半 kernel launch
-LEARNING_RATE = 3e-4
-MIN_LR = 3e-5
-WARMUP_STEPS = 200
-MAX_STEPS = 3000
-WEIGHT_DECAY = 0.1
-BETAS = (0.9, 0.95)
-GRAD_CLIP = 1.0
+# ===== 自动检测运行模式 =====
+CPU_MODE = os.environ.get("CPU_MODE", "").lower() in ("1", "true", "yes")
+if not CPU_MODE and os.environ.get("CPU_MODE", "").lower() not in ("0", "false", "no"):
+    try:
+        import torch
+        CPU_MODE = not torch.cuda.is_available()
+    except ImportError:
+        CPU_MODE = True
 
-# 精度与显存
-BF16 = True
-GRAD_CHECKPOINT = False
+if CPU_MODE:
+    # CPU / 核显模式：约 0.04B 参数，几小时内能跑通三阶段
+    VOCAB_SIZE = 32000          # 必须与 tokenizer 一致，不能改
+    D_MODEL = 512
+    N_LAYERS = 8
+    N_HEADS = 8
+    N_KV_HEADS = 2              # 8/2=4
+    FFN_SIZE = 1024
+    MAX_SEQ_LEN = 256           # CPU 上 attention 再砍一半
+    BATCH_SIZE = 8
+    GRAD_ACCUM = 1
+    MAX_STEPS = 2000            # 2000*8*256 ≈ 410 万 token
+    LEARNING_RATE = 3e-4
+    MIN_LR = 3e-5
+    WARMUP_STEPS = 100
+    WEIGHT_DECAY = 0.1
+    BETAS = (0.9, 0.95)
+    GRAD_CLIP = 1.0
+    BF16 = False                # CPU 上用 fp32
+    GRAD_CHECKPOINT = False
+    COMPILE = False             # CPU 上 compile 没意义
+    FUSED_ADAM = False          # CPU 不支持 fused
+    GPU_DATA = False
+    NATIVE_GQA = False          # CPU 的 SDPA 可能不支持 enable_gqa，走降级
+    SAVE_EVERY = 400
+    print("[config] CPU/核显模式：约 0.04B 小模型（有 GPU 会自动切回 1B）", flush=True)
+else:
+    # GPU 模式（AMD W7900D 48G / ROCm）：约 1.01B 参数
+    VOCAB_SIZE = 32000
+    D_MODEL = 1792
+    N_LAYERS = 28
+    N_HEADS = 16
+    N_KV_HEADS = 4
+    FFN_SIZE = 4864
+    MAX_SEQ_LEN = 512
+    BATCH_SIZE = 64
+    GRAD_ACCUM = 1
+    MAX_STEPS = 3000
+    LEARNING_RATE = 3e-4
+    MIN_LR = 3e-5
+    WARMUP_STEPS = 200
+    WEIGHT_DECAY = 0.1
+    BETAS = (0.9, 0.95)
+    GRAD_CLIP = 1.0
+    BF16 = True
+    GRAD_CHECKPOINT = False
+    COMPILE = True
+    FUSED_ADAM = True
+    GPU_DATA = True
+    NATIVE_GQA = True
+    SAVE_EVERY = 500
+    print("[config] GPU 模式：约 1.01B 模型", flush=True)
 
-# ===== 速度优化 =====
-COMPILE = True           # torch.compile，通常快 1.5-2x；ROCm 报错就改 False
-FUSED_ADAM = True        # 融合 AdamW，明显更快；不支持会自动回退
-GPU_DATA = True          # 整个语料常驻显存，去掉每步 CPU->GPU 拷贝（最大提速点）
-NATIVE_GQA = True        # 用 SDPA 原生 GQA，不复制 KV 头
-CLIP_EVERY = 10          # 梯度裁剪每 10 步一次（每步做全参 reduce 很贵）
+CLIP_EVERY = 10
 
-# ===== 权重回传（非阻塞，失败不影响训练）=====
-SYNC_EVERY = 100         # 每隔多少步回传一次模型权重；设 1 = 每步都尝试（带宽吃紧，会自动合并为最新）
-STATUS_EVERY = 10        # 每隔多少步回传一次状态（几 KB）
-GH_TOKEN = ""            # 留空则读环境变量 GH_TOKEN
+# ===== 权重回传 =====
+SYNC_EVERY = 100
+STATUS_EVERY = 10
+GH_TOKEN = ""
 SYNC_REPO = "door-studio/llm-from-scratch"
-SYNC_BRANCH = "weights"  # 权重放独立分支，不污染主分支
+SYNC_BRANCH = "weights"
 
 # 路径
 DATA_DIR = "data"
@@ -47,7 +83,5 @@ CKPT_DIR = "checkpoints"
 LOG_DIR = "logs"
 SAMPLE_DIR = "samples"
 
-# 日志
 LOG_EVERY = 10
-SAVE_EVERY = 500
 SEED = 42
