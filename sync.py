@@ -111,6 +111,12 @@ class WeightSync:
             state = ckpt.get("model", ckpt)
             step = ckpt.get("step", "?")
 
+            # 推完删掉本地临时权重文件，避免堆积占磁盘（训练仍在写新的）
+            try:
+                Path(ckpt_path).unlink(missing_ok=True)
+            except Exception:
+                pass
+
             wdir = self.work / "weights"
             if wdir.exists():
                 shutil.rmtree(wdir)  # 删旧片，只保留最新一份

@@ -122,17 +122,21 @@ for step in range(start_step, MAX_STEPS):
     opt.zero_grad(set_to_none=True)
 
     loss_sum = 0.0
+    # 保留 loss tensor 在 GPU 上累积，只在 LOG_EVERY 时同步一次（避免每步 GPU->CPU 卡顿）
+    loss_acc = None
     for _ in range(GRAD_ACCUM):
         x, y = get_batch()
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=(device == "cuda" and BF16)):
             logits = model(x)
             loss = F.cross_entropy(logits.view(-1, logits.size(-1)), y.view(-1))
         (loss / GRAD_ACCUM).backward()
-        loss_sum += loss.item()
+        loss_acc = loss.detach() if loss_acc is None else loss_acc + loss.detach()
 
-    torch.nn.utils.clip_grad_norm_(model.parameters(), GRAD_CLIP)
+    # 梯度裁剪降频：每步全参 reduce 很贵，每 CLIP_EVERY 步做一次足够
+    if step % CLIP_EVERY == 0:
+        torch.nn.utils.clip_grad_norm_(model.parameters(), GRAD_CLIP)
     opt.step()
-    loss_sum /= GRAD_ACCUM
+    loss_sum = loss_acc.item() / GRAD_ACCUM  # 唯一一次同步
 
     el = time.time() - t0
     tok_seen = (start_step * 0 + step + 1) * BATCH_SIZE * MAX_SEQ_LEN * GRAD_ACCUM
@@ -163,19 +167,23 @@ for step in range(start_step, MAX_STEPS):
             torch.save({"model": sd, "opt": opt.state_dict(), "step": step + 1}, path)
             print(f"已保存 {path}", flush=True)
             if sync:
-                sync.queue_weights(path)  # 丢队列就走，不等待
+                # 单独存一份纯权重（不含优化器），给回传线程读
+                # 否则每次回传要读 10GB 的优化器状态，白白浪费 IO
+                wpath = CKPT_DIR / f"weights_{step+1}.pt"
+                torch.save({"model": sd, "step": step + 1}, wpath)
+                sync.queue_weights(wpath)  # 丢队列就走，不等待
         except Exception as e:
             print(f"保存失败（训练继续）: {e}", flush=True)
 
-    # 每步都尝试回传权重的开关：设 SYNC_EVERY=1 时生效
-    if sync and SYNC_EVERY == 1 and (step + 1) % 10 == 0:
+    # 高频回传开关：SYNC_EVERY=1 时每 10 步推一次纯权重（不含优化器）
+    if sync and SYNC_EVERY == 1 and (step + 1) % 10 == 0 and (step + 1) % SAVE_EVERY != 0:
         try:
-            tmp = CKPT_DIR / "latest.pt"
             sd = model.state_dict()
             if any(k.startswith("_orig_mod.") for k in sd):
                 sd = {k.replace("_orig_mod.", ""): v for k, v in sd.items()}
-            torch.save({"model": sd, "opt": opt.state_dict(), "step": step + 1}, tmp)
-            sync.queue_weights(tmp)
+            wpath = CKPT_DIR / f"weights_{step+1}.pt"
+            torch.save({"model": sd, "step": step + 1}, wpath)
+            sync.queue_weights(wpath)
         except Exception:
             pass
 

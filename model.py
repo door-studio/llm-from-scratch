@@ -47,6 +47,9 @@ class Attention(nn.Module):
         self.v = nn.Linear(D_MODEL, N_KV_HEADS * self.head_dim, bias=False)
         self.o = nn.Linear(N_HEADS * self.head_dim, D_MODEL, bias=False)
         self.rope = Rotary(self.head_dim, MAX_SEQ_LEN, ROPE_THETA)
+        # SDPA 原生 GQA 支持检测（PyTorch 2.5+），不支持就走复制降级
+        import inspect
+        self._native_gqa = NATIVE_GQA and "enable_gqa" in inspect.signature(F.scaled_dot_product_attention).parameters
 
     def forward(self, x):
         B, T, _ = x.shape
@@ -54,10 +57,13 @@ class Attention(nn.Module):
         k = self.k(x).view(B, T, N_KV_HEADS, self.head_dim).transpose(1, 2)
         v = self.v(x).view(B, T, N_KV_HEADS, self.head_dim).transpose(1, 2)
         q, k = self.rope(q, k)
-        if self.n_rep > 1:  # GQA：把 KV 头复制到 Q 头数
-            k = k.repeat_interleave(self.n_rep, dim=1)
-            v = v.repeat_interleave(self.n_rep, dim=1)
-        out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        if self._native_gqa:
+            out = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
+        else:
+            if self.n_rep > 1:
+                k = k.repeat_interleave(self.n_rep, dim=1)
+                v = v.repeat_interleave(self.n_rep, dim=1)
+            out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
         return self.o(out.transpose(1, 2).contiguous().view(B, T, -1))
 
 
