@@ -80,15 +80,19 @@ python pull_weights.py           # 拉最新权重，拼成 weights_step_N.pt
 - 全程后台线程，**推送失败只记 `sync.log`，训练一步不停**
 - 网络慢时自动合并任务，只推最新权重，不会堆积落后版本
 
-## 速度优化
+## 速度优化（极速档）
 
-相比初版做了这些提速（48G 显存下）：
+为有时限的云实例压到最快，做了这些：
 
-- 语料常驻显存，去掉每步 CPU→GPU 拷贝
-- fused AdamW
-- 去掉梯度累积（batch 32 单次前向，吞吐等价但少一半 kernel launch）
-- `torch.compile`（可选，报错自动跳过）
-- TF32 / bf16 低精度规约
+- 上下文 1024 → 512，batch 32 → 64（token/step 仍是 32768，但 attention 是 O(T²)，快 4 倍）
+- 语料常驻显存，零 CPU→GPU 拷贝
+- SDPA 原生 GQA（`enable_gqa`），不复制 KV 头（不支持自动降级）
+- **去掉每步 `loss.item()` 的 GPU→CPU 同步**——这是隐形大瓶颈，现在只每 10 步同步一次
+- 梯度裁剪从每步改成每 10 步一次
+- checkpoint 分离：训练用全量（含优化器），回传用纯权重（不含优化器），省掉每次 10GB 的无效磁盘 IO
+- fused AdamW + `torch.compile` + TF32 / bf16 低精度规约
+
+显存吃紧就改 `config.py`：`GRAD_CHECKPOINT=True`。ROCm 上 compile 报错就 `COMPILE=False`、`NATIVE_GQA=False`。
 
 ## 重要提示
 
