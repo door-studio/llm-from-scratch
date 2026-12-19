@@ -21,11 +21,11 @@ from model import GPT
 
 p = argparse.ArgumentParser()
 p.add_argument("--data", default="data/sft_data.jsonl")
-p.add_argument("--samples", type=int, default=2 if CPU_MODE else 4)
-p.add_argument("--max-prompts", type=int, default=200 if CPU_MODE else 3000)
-p.add_argument("--max-new", type=int, default=80 if CPU_MODE else 160)
+p.add_argument("--samples", type=int, default=ALIGN_SAMPLES)
+p.add_argument("--max-prompts", type=int, default=ALIGN_PROMPTS)
+p.add_argument("--max-new", type=int, default=ALIGN_NEW)
 p.add_argument("--lr", type=float, default=1e-5)
-p.add_argument("--steps", type=int, default=150 if CPU_MODE else 400)
+p.add_argument("--steps", type=int, default=ALIGN_STEPS)
 p.add_argument("--no-sync", action="store_true")
 args = p.parse_args()
 

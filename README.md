@@ -3,6 +3,20 @@
 从零（随机初始化）训练一个约 1B 参数的 decoder-only Transformer。
 面向 AMD Radeon PRO W7900D 48G / ROCm 环境，但代码跨平台，Linux / Windows 均可。
 
+## 短时 GPU 模式（4090 免费 2 小时这类）
+
+有 GPU 但时间有限时，用 `SMALL=1` 切到 **0.11B + GPU 全加速**——三阶段 2 小时内跑完：
+
+```bash
+export SMALL=1       # Windows: set SMALL=1
+python setup_cloud.py --fetch
+python setup_cloud.py
+```
+
+- 模型 0.11B（12 层、512 维、上下文 512），bf16 + compile + fused AdamW 全开
+- 预训练 2500 步（约 4100 万 token），SFT 和对齐也按短时降载
+- 比 0.04B CPU 版强得多，2 小时的 4090 跑得完
+
 ## CPU / 核显模式（无 GPU 时自动启用）
 
 代码**自动检测 GPU**：有 AMD/NVIDIA 卡 → 1B 模型；只有 CPU/核显 → 自动切 **0.04B 小模型**（8 层、上下文 256）。
