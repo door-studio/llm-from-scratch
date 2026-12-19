@@ -1,3 +1,3 @@
 torch
-numpy
-tokenizers
+numpy<2
+tokenizers==0.20.3

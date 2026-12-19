@@ -9,3 +9,5 @@ sync.log
 *.pyc
 __pycache__/
 .workbuddy-ai/
+repo4090/
+tokenizer/
